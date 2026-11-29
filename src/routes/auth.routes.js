@@ -18,6 +18,7 @@ import {
   googleAuthUrl,
   googleCallback,
   googleSignIn,
+  googleExchange,
 } from "../controllers/auth.controller.js";
 import {
   validateRegister,
@@ -64,6 +65,7 @@ router.post(
 router.get("/google/url", authLimiter, googleAuthUrl);
 router.get("/google/callback", authLimiter, googleCallback);
 router.post("/google", authLimiter, validateGoogleSignIn, googleSignIn);
+router.post("/google/exchange", authLimiter, googleExchange);
 
 // ── Protected ─────────────────────────────────────────────────────────────────
 router.post("/refresh", protect, refreshToken);
