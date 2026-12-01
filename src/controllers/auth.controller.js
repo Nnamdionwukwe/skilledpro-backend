@@ -1265,8 +1265,8 @@ export const googleExchange = asyncHandler(async (req, res) => {
     const tokenRes = await axios.post("https://oauth2.googleapis.com/token", {
       code,
       client_id: process.env.GOOGLE_CLIENT_ID, // Your Web Client ID
-      client_secret: process.env.GOOGLE_CLIENT_SECRET, // Must be set in backend .env
-      redirect_uri: redirectUri, // Must EXACTLY match what the app sent
+      client_secret: process.env.GOOGLE_CLIENT_SECRET,
+      redirect_uri: redirectUri, // This will be skilledproz://oauthredirect
       grant_type: "authorization_code",
     });
 
@@ -1276,14 +1276,16 @@ export const googleExchange = asyncHandler(async (req, res) => {
       throw new Error("Google did not return an id_token");
     }
 
-    // 2. Return id_token to the mobile app
-    // The mobile app will then call POST /api/auth/google with this token
     return res.status(200).json({
       success: true,
       idToken: id_token,
     });
   } catch (err) {
-    console.error("Google exchange failed:", err.response?.data || err.message);
+    // 👇 ADD THIS LOG to see EXACTLY what Google is complaining about
+    console.error(
+      "Google exchange failed details:",
+      err.response?.data || err.message,
+    );
     return res.status(401).json({
       success: false,
       message: "Failed to exchange authorization code with Google",
