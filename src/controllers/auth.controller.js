@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import prisma from "../config/database.js";
+import axios from "axios";
 import { asyncHandler } from "../middleware/error.middleware.js";
 import {
   sendVerificationEmail,
