@@ -1572,3 +1572,32 @@ export async function sendSurveyResponseEmail({ to, name, role, industry }) {
     replyTo: MAILBOX.info,
   });
 }
+
+export async function sendIncomingCallEmail({
+  to,
+  recipientName,
+  callerName,
+  callType,
+  conversationId,
+}) {
+  const chatUrl = buildUrl(`/messages?conversation=${conversationId}`);
+
+  const html = baseTemplate({
+    title: `Incoming ${callType} Call — SkilledProz`,
+    preheader: `${callerName} is trying to reach you`,
+    body: `
+      <p class="greeting">Hi ${recipientName},</p>
+      <p>You missed an incoming <strong>${callType} Call</strong> from <strong>${callerName}</strong> on SkilledProz.</p>
+      <p>If you were away from your phone, you can reply to their message to let them know you're available.</p>
+      <div style="text-align:center;">
+        <a href="${chatUrl}" class="btn btn-success">Open Chat</a>
+      </div>
+    `,
+  });
+
+  return sendEmail({
+    to,
+    subject: `Missed ${callType} call from ${callerName}`,
+    html,
+  });
+}

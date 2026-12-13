@@ -281,6 +281,9 @@ export async function sendIncomingCallPush(userId, call) {
       channelId: "incoming_calls",
       // Data-only — no visible title/body; the native ringer shows instead.
       // The frontend background task reads these fields directly.
+      // ✅ ADD THESE: This stops the notification from being blank
+      title: `Incoming ${call.callType === "CONVERSATION_VIDEO" ? "Video" : "Voice"} Call`,
+      body: `${call.callerName} is calling you...`,
       data: {
         type: "INCOMING_CALL",
         callType: call.callType, // "BOOKING" | "JOB_INTERVIEW" | "CONVERSATION_VIDEO" | "CONVERSATION_VOICE"

@@ -22,6 +22,7 @@
 import prisma from "../config/database.js";
 import { sendResponse, sendError } from "../utils/response.js";
 import { sendIncomingCallPush } from "../services/push.service.js";
+import { sendIncomingCallEmail } from "../services/email.service.js";
 
 async function loadConversationForUser(conversationId, userId) {
   const conversation = await prisma.conversation.findUnique({
@@ -400,3 +401,42 @@ export const getIncomingVoiceCall = async (req, res) => {
     return sendError(res, "Failed to fetch incoming call");
   }
 };
+
+// ── 5. High-priority push notification ────────────────────
+sendIncomingCallPush(calleeId, {
+  callType: callType === "video" ? "CONVERSATION_VIDEO" : "CONVERSATION_VOICE",
+  callId: call.id,
+  roomId: `skp-conv-${conversationId}`,
+  callUrl,
+  callerName,
+  title:
+    callType === "video"
+      ? `Video call from ${callerName}`
+      : `Voice call from ${callerName}`,
+  conversationId,
+}).catch((err) => console.error("DM push failed:", err));
+
+// ✅ NEW — Send the email notification (fire-and-forget)
+try {
+  const callee = await prisma.user.findUnique({
+    where: { id: calleeId },
+    select: { email: true, firstName: true },
+  });
+
+  if (callee?.email) {
+    sendIncomingCallEmail({
+      to: callee.email,
+      recipientName: callee.firstName || "there",
+      callerName: callerName,
+      callType: callType === "video" ? "Video" : "Voice",
+      conversationId: conversationId,
+    }).catch((e) => console.error("Call email failed:", e.message));
+  }
+} catch (err) {
+  console.error("Failed to fetch callee for email:", err.message);
+}
+
+return sendResponse(res, {
+  message: "Call initiated",
+  data: { call },
+});
