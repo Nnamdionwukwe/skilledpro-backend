@@ -66,6 +66,9 @@ export async function sendRawPushBatch(tokens, payload) {
       title,
       body,
       data,
+      // ✅ CRITICAL FOR ANDROID BANNERS:
+      priority: "high", // Forces Android to wake up and show it
+      channelId: "default", // Routes to the high-importance channel we will create in App.js
       ...(badge !== undefined ? { badge } : {}),
     }));
 
