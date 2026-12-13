@@ -2,6 +2,107 @@
 import prisma from "../config/database.js";
 import { sendResponse, sendError } from "../utils/response.js";
 import { paginate } from "../utils/helpers.js";
+import { sendPushToUser } from "../services/push.service.js";
+import { sendNewMessageEmail } from "../services/email.service.js";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// § Fire-and-forget helpers — same pattern as auth.controller.js login()
+//
+//   • Response is sent BEFORE these run.
+//   • Every branch catches its own errors so a failing email/push never
+//     crashes the request or delays the response.
+//   • Push fires on EVERY message (that's what push is for).
+//   • Email is throttled per (conversationId, receiverId) so an active chat
+//     doesn't generate one email per message.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const EMAIL_THROTTLE_MS = 15 * 60 * 1000; // 15 minutes
+const lastEmailSentAt = new Map();
+
+function shouldSendEmail(conversationId, receiverId) {
+  const key = `${conversationId}:${receiverId}`;
+  const now = Date.now();
+  const last = lastEmailSentAt.get(key);
+  if (last && now - last < EMAIL_THROTTLE_MS) return false;
+  lastEmailSentAt.set(key, now);
+
+  // Opportunistic cleanup so the map doesn't grow unbounded
+  if (lastEmailSentAt.size > 5000) {
+    for (const [k, ts] of lastEmailSentAt) {
+      if (now - ts > EMAIL_THROTTLE_MS) lastEmailSentAt.delete(k);
+    }
+  }
+  return true;
+}
+
+/**
+ * Fires all message-received side effects, non-blocking.
+ * Equivalent of `notifyNewDevice(user.id, ip, device)` in auth.controller.js.
+ */
+function notifyNewMessageSideEffects({
+  receiverId,
+  sender,
+  messageId,
+  conversationId,
+  messageContent,
+}) {
+  const senderName =
+    `${sender?.firstName || ""} ${sender?.lastName || ""}`.trim() || "Someone";
+  const preview =
+    messageContent.length > 80
+      ? messageContent.slice(0, 77) + "..."
+      : messageContent;
+
+  // 1. In-app notification row (always)
+  prisma.notification
+    .create({
+      data: {
+        userId: receiverId,
+        title: senderName,
+        body: preview,
+        type: "MESSAGE",
+        data: { conversationId, messageId, senderId: sender?.id },
+      },
+    })
+    .catch((err) =>
+      console.warn("notify message (in-app) failed:", err.message),
+    );
+
+  // 2. Push notification (always) — wakes device with app closed
+  sendPushToUser(receiverId, {
+    title: senderName,
+    body: preview,
+    data: {
+      type: "MESSAGE",
+      conversationId,
+      messageId,
+      senderId: sender?.id,
+      screen: "Chat",
+    },
+  }).catch(() => {});
+
+  // 3. Email (throttled per conversation+receiver)
+  if (!shouldSendEmail(conversationId, receiverId)) return;
+
+  prisma.user
+    .findUnique({
+      where: { id: receiverId },
+      select: { email: true, firstName: true },
+    })
+    .then((receiver) => {
+      if (!receiver?.email) return;
+      return sendNewMessageEmail({
+        to: receiver.email,
+        recipientName: receiver.firstName || "there",
+        senderName,
+        preview: messageContent,
+        conversationId,
+      });
+    })
+    .catch((err) =>
+      console.warn("notify message (email) failed:", err.message),
+    );
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/messages/conversations?page=1&limit=50
@@ -188,7 +289,6 @@ export const sendMessage = async (req, res) => {
 
     // ── Resolve the conversation and the receiver ──────────────────────────
     if (convoId) {
-      // Verify the sender is a member; derive receiver if missing
       const convo = await prisma.conversation.findUnique({
         where: { id: convoId },
         include: { users: { select: { userId: true } } },
@@ -205,7 +305,6 @@ export const sendMessage = async (req, res) => {
         receiverId = other.userId;
       }
     } else {
-      // No conversationId — require a receiverId and find/create a 1-on-1 convo
       if (!receiverId) {
         return sendError(res, "receiverId or conversationId is required", 400);
       }
@@ -213,14 +312,12 @@ export const sendMessage = async (req, res) => {
         return sendError(res, "You cannot message yourself", 400);
       }
 
-      // Confirm the receiver exists
       const receiver = await prisma.user.findUnique({
         where: { id: receiverId },
         select: { id: true },
       });
       if (!receiver) return sendError(res, "Recipient not found", 404);
 
-      // Find an existing 1-on-1 conversation between exactly these two users
       const existing = await prisma.conversation.findFirst({
         where: {
           AND: [
@@ -285,30 +382,22 @@ export const sendMessage = async (req, res) => {
       data: { updatedAt: new Date() },
     });
 
-    // ── Notify the recipient (non-blocking) ────────────────────────────────
-    prisma.notification
-      .create({
-        data: {
-          userId: receiverId,
-          title: `${message.sender.firstName} ${message.sender.lastName}`,
-          body:
-            messageContent.length > 80
-              ? messageContent.slice(0, 77) + "..."
-              : messageContent,
-          type: "MESSAGE",
-          data: {
-            conversationId: convoId,
-            messageId: message.id,
-            senderId: req.user.id,
-          },
-        },
-      })
-      .catch((err) => console.warn("notify message failed:", err.message));
-
-    return sendResponse(res, {
+    // ── Send response FIRST (mirrors login()'s send-then-fire pattern) ──────
+    sendResponse(res, {
       status: 201,
       data: { message, conversationId: convoId },
     });
+
+    // ── Fire-and-forget side effects (never block the response) ────────────
+    notifyNewMessageSideEffects({
+      receiverId,
+      sender: message.sender,
+      messageId: message.id,
+      conversationId: convoId,
+      messageContent,
+    });
+
+    return;
   } catch (err) {
     console.error("sendMessage error:", err);
     return sendError(res, "Failed to send message");
